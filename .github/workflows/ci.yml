@@ -1,0 +1,43 @@
+name: Lean Harness Audit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run zero-dependency anti-cheat & runner test suite
+        run: python3 -W error::ResourceWarning -m unittest discover -s tests -v
+
+      - name: CLI smoke check against synthetic clean & adversarial fixtures
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys, tempfile
+          from pathlib import Path
+
+          with tempfile.TemporaryDirectory() as td:
+              root = Path(td)
+              (root / "Challenge.lean").write_text("import Mathlib\ntheorem add_one : 1 + 1 = 2 := by sorry\n")
+              (root / "Solution.lean").write_text("import Mathlib\ntheorem add_one : 1 + 1 = 2 := rfl\n")
+              r1 = subprocess.run([
+                  sys.executable, "-m", "lean_audit", "preflight",
+                  "--challenge", str(root / "Challenge.lean"),
+                  "--solution", str(root / "Solution.lean"),
+                  "--theorem", "add_one", "--strict-tcb",
+              ], check=False)
+              assert r1.returncode == 0, "Expected clean preflight PASS"
+
+              (root / "Cheat.lean").write_text("theorem bad : 1 = 1 := by native_decide\n")
+              r2 = subprocess.run([sys.executable, "-m", "lean_audit", "audit-repo", str(root)], check=False)
+              assert r2.returncode == 1, "Expected native_decide to be REJECTED"
+              print("CLI smoke checks PASSED!")
+          PY

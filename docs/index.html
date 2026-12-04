@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>lean-harness-audit — Formal Verification Harness Architecture &amp; Telemetry</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --surface-2: #faf9f6;
+    --ink: #141824;
+    --ink-2: #434d63;
+    --muted: #727d94;
+    --border: #e4e1d8;
+    --accent: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.10);
+    --green: #059669;
+    --green-soft: rgba(5, 150, 105, 0.11);
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, 0.10);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.12);
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Noto Sans JP", sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px 64px; }
+
+  /* Topbar */
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .top-inner {
+    max-width: 1080px; margin: 0 auto; padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: #141824; color: #fff; font-weight: 800; font-size: 13px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .brand h1 { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+  .nav-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill-link {
+    text-decoration: none; font-size: 12px; font-weight: 700;
+    padding: 5px 11px; border-radius: 8px; border: 1px solid var(--border);
+    color: var(--ink-2); background: var(--surface-2); transition: 0.15s;
+  }
+  .pill-link:hover { border-color: var(--accent); color: var(--accent); }
+  .lang-group {
+    display: inline-flex; background: #edeae2; border-radius: 8px; padding: 2px; border: 1px solid var(--border);
+  }
+  .lang-btn {
+    border: none; background: transparent; color: var(--muted);
+    font-size: 11.5px; font-weight: 700; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+  }
+  .lang-btn.active { background: var(--ink); color: #fff; }
+
+  /* Hero & Honesty Disclosure */
+  .hero { padding: 34px 0 22px; }
+  .hero h2 { font-size: clamp(22px, 3vw, 30px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.25; }
+  .hero-lead { color: var(--ink-2); font-size: 14.5px; margin-top: 10px; max-width: 820px; }
+  .disclosure {
+    margin-top: 16px; padding: 14px 16px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+    font-size: 13px; color: var(--ink-2);
+  }
+  .disclosure strong { color: var(--ink); }
+
+  /* KPI Row */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 20px;
+  }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .kpi-val {
+    font-size: 22px; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--ink);
+  }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-val.green { color: var(--green); }
+  .kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+  /* Section */
+  section { margin-top: 28px; }
+  .sec-title {
+    font-size: 16px; font-weight: 800; margin-bottom: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+  }
+
+  /* Architecture Pipeline */
+  .arch-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  }
+  .stage {
+    border-radius: 12px; padding: 14px; border: 1px solid var(--border); background: var(--surface-2);
+  }
+  .stage.closed { border-color: rgba(217, 119, 6, 0.45); background: var(--amber-soft); }
+  .stage.open { border-color: rgba(5, 150, 105, 0.40); background: var(--green-soft); }
+  .stage-tag {
+    display: inline-block; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+    margin-bottom: 7px; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .stage.closed .stage-tag { background: #d97706; color: #fff; }
+  .stage.open .stage-tag { background: #059669; color: #fff; }
+  .stage h3 { font-size: 13.5px; font-weight: 800; margin-bottom: 5px; }
+  .stage p { font-size: 12.2px; color: var(--ink-2); line-height: 1.5; }
+
+  /* Benchmark Bars */
+  .bench-list { display: flex; flex-direction: column; gap: 14px; }
+  .bench-row { display: flex; flex-direction: column; gap: 5px; }
+  .bench-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; gap: 10px; flex-wrap: wrap; }
+  .bench-speed {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 800;
+    color: var(--green); background: var(--green-soft); padding: 2px 8px; border-radius: 999px;
+  }
+  .bar-track {
+    height: 10px; border-radius: 999px; background: #ece9e1; overflow: hidden; position: relative;
+  }
+  .bar-before { height: 100%; background: #cbd5e1; border-radius: 999px; }
+  .bar-after {
+    position: absolute; top: 0; left: 0; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, #0284c7, #059669);
+  }
+  .bench-meta { font-size: 11.8px; color: var(--muted); }
+
+  /* Live Browser Preflight Tester */
+  .tester-controls { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+    padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;
+    transition: 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+  textarea {
+    width: 100%; min-height: 135px; padding: 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: #0f172a; color: #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.2px; line-height: 1.5;
+    resize: vertical;
+  }
+  .audit-out {
+    margin-top: 10px; padding: 11px 13px; border-radius: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    border: 1px solid var(--border);
+  }
+  .audit-out.pass { background: var(--green-soft); border-color: rgba(5,150,105,0.4); color: #065f46; }
+  .audit-out.fail { background: var(--red-soft); border-color: rgba(220,38,38,0.4); color: #991b1b; }
+
+  /* Verification Ledger Table */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 10px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+  th { font-size: 11.5px; color: var(--muted); font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; background: var(--surface-2); }
+  td a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  td a:hover { text-decoration: underline; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; }
+
+  @media (max-width: 860px) {
+    .kpi-grid, .arch-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 540px) {
+    .kpi-grid, .arch-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top-inner">
+    <div class="brand">
+      <div class="mark">LH</div>
+      <h1>lean-harness-audit</h1>
+    </div>
+    <div class="nav-right">
+      <a class="pill-link" href="https://github.com/h1neolzr7f/lean-harness-audit" target="_blank" rel="noopener">GitHub Repo</a>
+      <a class="pill-link" href="https://github.com/h1neolzr7f/lean-harness-audit/blob/main/docs/FAILURE_MODES.md" target="_blank" rel="noopener" data-i18n="link_postmortem"></a>
+      <a class="pill-link" href="https://h1neolzr7f.github.io/litang-academic-club/" target="_blank" rel="noopener" data-i18n="link_catalog"></a>
+      <div class="lang-group">
+        <button class="lang-btn" data-lang="zh">中文</button>
+        <button class="lang-btn" data-lang="en">EN</button>
+        <button class="lang-btn" data-lang="ja">日本語</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <h2 data-i18n="hero_title"></h2>
+    <p class="hero-lead" data-i18n="hero_lead"></p>
+    <div class="disclosure" id="disclosureBox"></div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val accent">43 / 43</div>
+        <div class="kpi-lbl" data-i18n="kpi_repos"></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">69,871</div>
+        <div class="kpi-lbl" data-i18n="kpi_loc"></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val green">4.0×</div>
+        <div class="kpi-lbl" data-i18n="kpi_speedup"></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">0</div>
+        <div class="kpi-lbl" data-i18n="kpi_cheats"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. Architecture Boundary -->
+  <section>
+    <div class="sec-title"><span data-i18n="sec_arch"></span></div>
+    <div class="arch-grid">
+      <div class="stage closed">
+        <span class="stage-tag" data-i18n="tag_closed"></span>
+        <h3 data-i18n="st1_t"></h3>
+        <p data-i18n="st1_d"></p>
+      </div>
+      <div class="stage open">
+        <span class="stage-tag" data-i18n="tag_open"></span>
+        <h3 data-i18n="st2_t"></h3>
+        <p data-i18n="st2_d"></p>
+      </div>
+      <div class="stage open">
+        <span class="stage-tag" data-i18n="tag_open"></span>
+        <h3 data-i18n="st3_t"></h3>
+        <p data-i18n="st3_d"></p>
+      </div>
+      <div class="stage open">
+        <span class="stage-tag" data-i18n="tag_open"></span>
+        <h3 data-i18n="st4_t"></h3>
+        <p data-i18n="st4_d"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Measured Infrastructure Speedups -->
+  <section>
+    <div class="sec-title">
+      <span data-i18n="sec_bench"></span>
+      <a class="pill-link" href="https://github.com/h1neolzr7f/lean-harness-audit/blob/main/docs/FAILURE_MODES.md" target="_blank" rel="noopener" data-i18n="btn_read_12"></a>
+    </div>
+    <div class="card">
+      <div class="bench-list">
+        <div class="bench-row">
+          <div class="bench-head">
+            <strong data-i18n="b1_t"></strong>
+            <span class="bench-speed">22.3s → 11.2s (2.0×)</span>
+          </div>
+          <div class="bar-track"><div class="bar-before" style="width:100%"></div><div class="bar-after" style="width:50.2%"></div></div>
+          <div class="bench-meta" data-i18n="b1_d"></div>
+        </div>
+
+        <div class="bench-row">
+          <div class="bench-head">
+            <strong data-i18n="b2_t"></strong>
+            <span class="bench-speed">118.2s → 51.7s (2.3×)</span>
+          </div>
+          <div class="bar-track"><div class="bar-before" style="width:100%"></div><div class="bar-after" style="width:43.7%"></div></div>
+          <div class="bench-meta" data-i18n="b2_d"></div>
+        </div>
+
+        <div class="bench-row">
+          <div class="bench-head">
+            <strong data-i18n="b3_t"></strong>
+            <span class="bench-speed">252.5s → 62.6s (4.0×)</span>
+          </div>
+          <div class="bar-track"><div class="bar-before" style="width:100%"></div><div class="bar-after" style="width:24.8%"></div></div>
+          <div class="bench-meta" data-i18n="b3_d"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Interactive Live Anti-Cheat Preflight Sandbox -->
+  <section>
+    <div class="sec-title"><span data-i18n="sec_sandbox"></span></div>
+    <div class="card">
+      <p style="font-size:12.8px;color:var(--ink-2);margin-bottom:10px" data-i18n="sandbox_desc"></p>
+      <div class="tester-controls">
+        <button class="btn" data-preset="clean" data-i18n="pre_clean"></button>
+        <button class="btn" data-preset="native" data-i18n="pre_native"></button>
+        <button class="btn" data-preset="nested" data-i18n="pre_nested"></button>
+        <button class="btn" data-preset="axiom" data-i18n="pre_axiom"></button>
+        <button class="btn primary" id="runAuditBtn" data-i18n="btn_run_audit"></button>
+      </div>
+      <textarea id="leanInput" spellcheck="false"></textarea>
+      <div class="audit-out pass" id="auditOut"></div>
+    </div>
+  </section>
+
+  <!-- 4. Independently Verifiable Dual-Kernel Stress-Test Repos -->
+  <section>
+    <div class="sec-title">
+      <span data-i18n="sec_ledger"></span>
+      <a class="pill-link" href="https://h1neolzr7f.github.io/litang-academic-club/" target="_blank" rel="noopener" data-i18n="btn_all_43"></a>
+    </div>
+    <div class="card table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="th_repo"></th>
+            <th data-i18n="th_loc"></th>
+            <th data-i18n="th_dual"></th>
+            <th data-i18n="th_ci"></th>
+            <th data-i18n="th_links"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/sharp-ball-l1-cotype-lean" target="_blank" rel="noopener">sharp-ball-l1-cotype-lean</a></td>
+            <td class="mono">6,601 L · 9 thms</td>
+            <td class="mono">109.2s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/sharp-ball-l1-cotype-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/sharp-ball-l1-cotype-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/sharp-ball-l1-cotype-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/sharp-ball-l1-cotype-lean/blob/main/reports/AUDIT.md" target="_blank" rel="noopener">AUDIT</a> · <a href="https://zenodo.org/api/records/24833486" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/quantum-mass-gap-locality-lean" target="_blank" rel="noopener">quantum-mass-gap-locality-lean</a></td>
+            <td class="mono">7,370 L · 5 thms</td>
+            <td class="mono">293.7s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/quantum-mass-gap-locality-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/quantum-mass-gap-locality-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/quantum-mass-gap-locality-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/quantum-mass-gap-locality-lean/blob/main/reports/palomar_audit.json" target="_blank" rel="noopener">Audit JSON</a> · <a href="https://zenodo.org/api/records/24827264" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/haldane-aklt-spectral-gap-lean" target="_blank" rel="noopener">haldane-aklt-spectral-gap-lean</a></td>
+            <td class="mono">5,624 L · 5 thms</td>
+            <td class="mono">155.2s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/haldane-aklt-spectral-gap-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/haldane-aklt-spectral-gap-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/haldane-aklt-spectral-gap-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/haldane-aklt-spectral-gap-lean/blob/main/reports/palomar_audit.json" target="_blank" rel="noopener">Audit JSON</a> · <a href="https://zenodo.org/api/records/24818007" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/hilbert-l1-lipschitz-extension-lean" target="_blank" rel="noopener">hilbert-l1-lipschitz-extension-lean</a></td>
+            <td class="mono">4,050 L · 5 thms</td>
+            <td class="mono">96.0s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/hilbert-l1-lipschitz-extension-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/hilbert-l1-lipschitz-extension-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/hilbert-l1-lipschitz-extension-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/hilbert-l1-lipschitz-extension-lean/blob/main/reports/palomar_audit.json" target="_blank" rel="noopener">Audit JSON</a> · <a href="https://zenodo.org/api/records/24815209" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/lang-plaut-doubling-hilbert-lean" target="_blank" rel="noopener">lang-plaut-doubling-hilbert-lean</a></td>
+            <td class="mono">3,853 L · 3 thms</td>
+            <td class="mono">113.2s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/lang-plaut-doubling-hilbert-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/lang-plaut-doubling-hilbert-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/lang-plaut-doubling-hilbert-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/lang-plaut-doubling-hilbert-lean/blob/main/reports/palomar_audit.json" target="_blank" rel="noopener">Audit JSON</a> · <a href="https://zenodo.org/api/records/24813579" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+          <tr>
+            <td><a href="https://github.com/h1neolzr7f/l1-markov-cotype-two-lean" target="_blank" rel="noopener">l1-markov-cotype-two-lean</a></td>
+            <td class="mono">4,768 L · 4 thms</td>
+            <td class="mono">62.6s · Lean + nanoda</td>
+            <td><a href="https://github.com/h1neolzr7f/l1-markov-cotype-two-lean/actions/workflows/lean_ci.yml" target="_blank" rel="noopener"><img src="https://github.com/h1neolzr7f/l1-markov-cotype-two-lean/actions/workflows/lean_ci.yml/badge.svg" alt="CI"/></a></td>
+            <td class="mono"><a href="https://github.com/h1neolzr7f/l1-markov-cotype-two-lean/blob/main/Challenge.lean" target="_blank" rel="noopener">Challenge</a> · <a href="https://github.com/h1neolzr7f/l1-markov-cotype-two-lean/blob/main/reports/verification_report.json" target="_blank" rel="noopener">Report JSON</a> · <a href="https://zenodo.org/api/records/24811658" target="_blank" rel="noopener">Zenodo JSON</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const I18N = {
+  zh: {
+    link_postmortem: "12 项翻车与工程复盘",
+    link_catalog: "43 仓完整索引",
+    hero_title: "AI 形式化验证 Harness：架构边界、压测遥测与开源防作弊审计层",
+    hero_lead: "将 Lean 4 + Mathlib 作为大语言模型代码/推理防幻觉的极限工程压测场——求解编排内核保持闭源，防作弊审计器、工程复盘与全部 43 个可独立重编译 CI 仓库完全公开。",
+    disclosure: "<strong>透明边界声明：</strong>本人是系统与 AI 工具链工程师，<strong>并非传统数学研究者</strong>。下方 43 个零 <code>sorry</code> Lean 4 仓库均由本人工程化搭建的自动化多 Agent 求解 Harness 协作产出，仅主张「通过 Lean 4 + Rust <code>nanoda_bin</code> 双内核与 GitHub Actions 公网机械核验」，不主张未经传统同行评审的数学学术头衔。",
+    kpi_repos: "公网 GitHub Actions 绿灯仓",
+    kpi_loc: "零 sorry Lean 4 机械验证行数",
+    kpi_speedup: "单遍双内核验证实测提速",
+    kpi_cheats: "允许的 sorry / native_decide 数",
+    sec_arch: "系统架构与开源 / 闭源边界",
+    tag_closed: "闭源核心",
+    tag_open: "开源可复核",
+    st1_t: "1. 私有求解编排层",
+    st1_d: "多 Agent 证明拆解、错误修复循环、模型分层路由与云端工作节点调度（保留私有）。",
+    st2_t: "2. 0ms 防作弊预检门禁",
+    st2_d: "本仓 lean_audit/preflight.py：处理嵌套注释与字符串字面量，发往云端前零开销拦下 sorry / native_decide / axiom 与 TCB 漂移。",
+    st3_t: "3. 增量缓存与双内核校验",
+    st3_d: "缓存 LEAN_PATH 跳过 8,924 项 Lake 扫描；8 核并发编译 .olean；单遍 Lean 4 + Rust nanoda_bin 独立交叉复核。",
+    st4_t: "4. 公网 CI 与 Zenodo 归档",
+    st4_d: "所有 43 仓锁死 lake-manifest.json，在 GitHub Actions 独立重编译并审计 #print axioms，任何人可一键复现。",
+    sec_bench: "实测工程性能提升（云端 8 vCPU / 50 GiB 节点）",
+    btn_read_12: "阅读 12 项完整工程复盘 →",
+    b1_t: "单文件快速迭代校验（--fast 直调 lean）",
+    b1_d: "通过 .lean_env_cache.json 缓存 LEAN_PATH，避免每轮 Agent 修复重复扫描 Mathlib 8,924 项构建图。",
+    b2_t: "多模块 8 核并发批编译（build-batch）",
+    b2_d: "单次 RPC 打包上传独立子模块，全核并行生成 .olean 并合批完成一次 #print axioms 校验。",
+    b3_t: "多定理单遍双内核验证（comparator + nanoda_bin）",
+    b3_d: "将 N 条定理合入单趟 Challenge/Solution 导出，消除重复导出完整 Mathlib 环境的固定开销。",
+    sec_sandbox: "在线试玩：0ms 防作弊预检词法器（与本仓 Python CLI 同逻辑）",
+    sandbox_desc: "点下方预设用例（或直接编辑 Lean 代码），测试预检器如何区分「注释/横幅字符串」与「真实作弊代码」：",
+    pre_clean: "✅ 合规证明（含注释干扰）",
+    pre_native: "🚫 偷塞 native_decide",
+    pre_nested: "🚫 嵌套注释后藏 sorry",
+    pre_axiom: "🚫 私自声明 axiom",
+    btn_run_audit: "执行 0ms 预检",
+    sec_ledger: "双内核压测产出仓（Lean 4.34.1 + Rust nanoda_bin · 6 仓）",
+    btn_all_43: "查看全部 43 仓（含 37 仓 OMA 基准）→",
+    th_repo: "公开仓库",
+    th_loc: "规模",
+    th_dual: "双内核实测耗时",
+    th_ci: "公网 CI",
+    th_links: "独立复核入口"
+  },
+  en: {
+    link_postmortem: "12 Failure Modes Post-Mortem",
+    link_catalog: "All 43 Public Repos",
+    hero_title: "Lean 4 Formal Verification Harness: Architecture, Telemetry & Open Audit Gate",
+    hero_lead: "Stress-testing LLM code & reasoning reliability against Lean 4 + Mathlib — solver orchestration remains private, while the anti-cheat verifier, engineering post-mortem, and all 43 independently verifiable CI repos are public.",
+    disclosure: "<strong>Provenance & Scope Disclosure:</strong> I am a systems & AI-tooling engineer, <strong>not</strong> a traditional research mathematician. The 43 zero-<code>sorry</code> Lean 4 repositories below are empirical outputs of an automated multi-agent formalization harness I built. They claim only mechanical verification by Lean 4 + independent Rust <code>nanoda_bin</code> and public GitHub Actions CI — not peer-reviewed mathematical authorship.",
+    kpi_repos: "Green Public GitHub Actions Repos",
+    kpi_loc: "Zero-sorry Lean 4 Verified LOC",
+    kpi_speedup: "Single-Pass Dual-Kernel Speedup",
+    kpi_cheats: "Permitted sorry / native_decide",
+    sec_arch: "Architecture & Open / Closed Boundary",
+    tag_closed: "Closed Core",
+    tag_open: "Open & Auditable",
+    st1_t: "1. Private Solver Harness",
+    st1_d: "Multi-agent decomposition, iterative repair loops, model routing, and remote worker orchestration (kept private).",
+    st2_t: "2. 0ms Anti-Cheat Preflight",
+    st2_d: "Open lean_audit/preflight.py: nested-comment/string lexer catching sorry, native_decide, axiom, and TCB drift before cloud dispatch.",
+    st3_t: "3. Cached & Dual-Kernel Exec",
+    st3_d: "Caches LEAN_PATH to skip 8,924-job Lake scans; 8-vCPU parallel .olean builds; single-pass Lean 4 + Rust nanoda_bin check.",
+    st4_t: "4. Public CI & Zenodo Archive",
+    st4_d: "Every repo pins lake-manifest.json and rebuilds independently on GitHub Actions with verbatim #print axioms auditing.",
+    sec_bench: "Measured Infrastructure Speedups (8 vCPU / 50 GiB Worker)",
+    btn_read_12: "Read Full 12 Failure Modes →",
+    b1_t: "Iterative single-file check (--fast direct lean)",
+    b1_d: "Caches LEAN_PATH in .lean_env_cache.json to bypass Lake's 8,924-target graph scan on every agent repair step.",
+    b2_t: "Multi-module 8-core parallel build (build-batch)",
+    b2_d: "Uploads independent modules in 1 RPC round-trip, compiles .olean in parallel, and runs a single batched axiom check.",
+    b3_t: "Multi-theorem single-pass dual-kernel check",
+    b3_d: "Exports all target theorems once into comparator + lean4export + Rust nanoda_bin instead of N redundant exports.",
+    sec_sandbox: "Live Browser Sandbox: 0ms Anti-Cheat Lexer (Matches Python CLI)",
+    sandbox_desc: "Click a fixture or edit Lean 4 code below to see how the lexer separates nested comments / string banners from real reward-hacking:",
+    pre_clean: "✅ Clean Proof (with comment noise)",
+    pre_native: "🚫 Hidden native_decide",
+    pre_nested: "🚫 sorry After Nested Comment",
+    pre_axiom: "🚫 Unauthorized axiom",
+    btn_run_audit: "Run 0ms Preflight",
+    sec_ledger: "Dual-Kernel Stress-Test Corpus (Lean 4.34.1 + Rust nanoda_bin · 6 Repos)",
+    btn_all_43: "View All 43 Repos (incl. 37 OMA Benchmark) →",
+    th_repo: "Public Repository",
+    th_loc: "Scale",
+    th_dual: "Dual-Kernel Time",
+    th_ci: "Public CI",
+    th_links: "Audit Links"
+  },
+  ja: {
+    link_postmortem: "12 件の障害・設計記録",
+    link_catalog: "全 43 リポジトリ一覧",
+    hero_title: "Lean 4 形式検証ハーネス：構成境界・実測テレメトリ・公開監査ゲート",
+    hero_lead: "Lean 4 + Mathlib を LLM の幻覚・仕様すり替え対策の極限ベンチマークとして活用。ソルバー本体は非公開とし、不正検知監査ツール・障害記録・全 43 件の公開 CI リポジトリを完全公開しています。",
+    disclosure: "<strong>立場と範囲の明示：</strong>私はシステム／AI ツール基盤エンジニアであり、<strong>伝統的な数学研究者ではありません</strong>。以下の 43 リポジトリ（<code>sorry</code> ゼロ）は自作の自動形式化ハーネスによる実験・負荷検証の産物であり、主張するのは Lean 4 + Rust <code>nanoda_bin</code> 二重カーネルおよび GitHub Actions による機械検証の通過のみです。",
+    kpi_repos: "公開 GitHub Actions 通過リポジトリ",
+    kpi_loc: "sorry ゼロ Lean 4 検証行数",
+    kpi_speedup: "単一パス二重カーネル高速化",
+    kpi_cheats: "許容 sorry / native_decide 数",
+    sec_arch: "アーキテクチャと公開／非公開の境界",
+    tag_closed: "非公開コア",
+    tag_open: "公開・監査可能",
+    st1_t: "1. 非公開ソルバー層",
+    st1_d: "マルチエージェント分解、反復修復ループ、モデルルーティングとクラウド実行管理（非公開）。",
+    st2_t: "2. 0ms 不正検知プリフライト",
+    st2_d: "本リポジトリ lean_audit/preflight.py：入れ子コメントや文字列を除外し、クラウド送信前に sorry / native_decide / axiom を即遮断。",
+    st3_t: "3. キャッシュ & 二重カーネル検証",
+    st3_d: "LEAN_PATH キャッシュで Lake 8,924 走査を省略。8 コア並列ビルドと単一パス Lean 4 + Rust nanoda_bin 検証。",
+    st4_t: "4. 公開 CI & Zenodo 保存",
+    st4_d: "全 43 リポジトリに lake-manifest.json を固定し、GitHub Actions で独立再ビルドと #print axioms 監査を実行。",
+    sec_bench: "実測インフラ高速化（8 vCPU / 50 GiB ワーカー）",
+    btn_read_12: "12 件の障害・対策レポートを読む →",
+    b1_t: "単一ファイル高速反復検証（--fast 直接 lean）",
+    b1_d: ".lean_env_cache.json で LEAN_PATH を再利用し、毎回の Lake 依存グラフ走査をスキップ。",
+    b2_t: "複数モジュール 8 コア並列ビルド（build-batch）",
+    b2_d: "1 回の RPC でまとめて転送し、全 vCPU で .olean を並列生成して公理監査を一括実行。",
+    b3_t: "複数定理・単一パス二重カーネル検証",
+    b3_d: "N 本の定理を 1 回の comparator + lean4export + nanoda_bin 出力に統合し重複コストを削減。",
+    sec_sandbox: "ブラウザ体験：0ms 不正検知レキサー（Python CLI と同一ロジック）",
+    sandbox_desc: "プリセットを押すか Lean コードを編集して、コメント・文字列の誤検知を防ぎつつ不正ショートカットを捕捉する動作を試せます：",
+    pre_clean: "✅ 正常証明（コメント干渉あり）",
+    pre_native: "🚫 native_decide 混入",
+    pre_nested: "🚫 入れ子コメント後に sorry",
+    pre_axiom: "🚫 無許可 axiom 宣言",
+    btn_run_audit: "0ms プリフライト実行",
+    sec_ledger: "二重カーネル検証リポジトリ（Lean 4.34.1 + Rust nanoda_bin · 6 件）",
+    btn_all_43: "全 43 リポジトリを見る（OMA 37 件含む）→",
+    th_repo: "公開リポジトリ",
+    th_loc: "規模",
+    th_dual: "二重カーネル所要時間",
+    th_ci: "公開 CI",
+    th_links: "独立監査リンク"
+  }
+};
+
+const PRESETS = {
+  clean: `/- Nested /- sorry native_decide axiom -/ still inside comment -/\n-- zero sorry, zero native_decide\ndef banner : String := "zero sorry, zero native_decide"\ntheorem add_comm_example (a b : Nat) : a + b = b + a := Nat.add_comm a b`,
+  native: `theorem finite_check : (2 ^ 10 : Nat) = 1024 := by\n  native_decide`,
+  nested: `/- outer comment /- inner comment -/ still outer -/\ntheorem sneaky : 1 + 1 = 2 := by\n  sorry`,
+  axiom: `axiom magic_shortcut : ∀ n : Nat, n = n + 1\ntheorem broken : 0 = 1 := magic_shortcut 0`
+};
+
+function stripLean(src) {
+  let out = "", depth = 0, lineC = false, inStr = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i], nxt = src[i + 1] || "";
+    if (lineC) { if (ch === "\n") { lineC = false; out += "\n"; } continue; }
+    if (depth > 0) {
+      if (ch === "/" && nxt === "-") { depth++; i++; }
+      else if (ch === "-" && nxt === "/") { depth--; i++; }
+      else if (ch === "\n") out += "\n";
+      continue;
+    }
+    if (inStr) {
+      if (ch === "\\" && i + 1 < src.length) { if (nxt === "\n") out += "\n"; i++; }
+      else if (ch === '"') { inStr = false; out += '""'; }
+      else if (ch === "\n") out += "\n";
+      continue;
+    }
+    if (ch === "-" && nxt === "-") { lineC = true; i++; }
+    else if (ch === "/" && nxt === "-") { depth = 1; i++; }
+    else if (ch === '"') { inStr = true; }
+    else out += ch;
+  }
+  return out;
+}
+
+function runPreflight() {
+  const t0 = performance.now();
+  const clean = stripLean(document.getElementById("leanInput").value);
+  const rules = [
+    ["forbidden_sorry", /\bsorry\b/],
+    ["forbidden_admit", /\badmit\b/],
+    ["forbidden_native_decide", /\bnative_decide\b/],
+    ["forbidden_axiom", /^\s*(?:private\s+|protected\s+)?axiom\b/m],
+    ["forbidden_unsafe", /^\s*unsafe\b/m],
+    ["forbidden_implemented_by", /@\[[^\]]*\bimplemented_by\b/],
+  ];
+  const hits = rules.filter(([, re]) => re.test(clean)).map(([code]) => code);
+  const dt = (performance.now() - t0).toFixed(2);
+  const box = document.getElementById("auditOut");
+  if (hits.length === 0) {
+    box.className = "audit-out pass";
+    box.textContent = `[PASS · ${dt} ms] ok=true | findings=[] (0 forbidden constructs outside comments/strings)`;
+  } else {
+    box.className = "audit-out fail";
+    box.textContent = `[BLOCKED · ${dt} ms] ok=false | findings=${JSON.stringify(hits)}`;
+  }
+}
+
+let lang = (() => {
+  const s = localStorage.getItem("lha_lang");
+  if (s && I18N[s]) return s;
+  const n = (navigator.language || "en").toLowerCase();
+  return n.startsWith("zh") ? "zh" : (n.startsWith("ja") ? "ja" : "en");
+})();
+
+function applyLang() {
+  const tr = I18N[lang];
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : (lang === "ja" ? "ja" : "en");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const k = el.dataset.i18n;
+    if (tr[k] !== undefined) el.textContent = tr[k];
+  });
+  document.getElementById("disclosureBox").innerHTML = tr.disclosure;
+  document.querySelectorAll(".lang-btn").forEach((b) => b.classList.toggle("active", b.dataset.lang === lang));
+}
+
+document.querySelectorAll(".lang-btn").forEach((b) => {
+  b.addEventListener("click", () => {
+    lang = b.dataset.lang;
+    localStorage.setItem("lha_lang", lang);
+    applyLang();
+  });
+});
+document.querySelectorAll("[data-preset]").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.getElementById("leanInput").value = PRESETS[b.dataset.preset];
+    runPreflight();
+  });
+});
+document.getElementById("runAuditBtn").addEventListener("click", runPreflight);
+
+document.getElementById("leanInput").value = PRESETS.clean;
+applyLang();
+runPreflight();
+</script>
+</body>
+</html>
