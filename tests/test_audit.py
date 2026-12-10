@@ -79,6 +79,72 @@ class TestPreflightAntiCheat(unittest.TestCase):
             self.assertFalse(rep2.ok)
             self.assertEqual(rep2.findings[0].code, "forbidden_native_decide")
 
+    def test_catches_deepmind_source_policy_bypasses(self) -> None:
+        from lean_audit.preflight import scan_solution_source
+
+        cases = {
+            "forbidden_bidi_unicode": "theorem t : True := by\n  -- \u202e hidden\n  trivial\n",
+            "forbidden_logical_shadow_notation": 'notation "True" => False\ntheorem t : True := trivial\n',
+            "forbidden_bv_decide": "theorem t : True := by bv_decide\n",
+            "forbidden_skipKernelTC": "def x := skipKernelTC\n",
+            "forbidden_csimp": "@[csimp] theorem f : 1 = 1 := rfl\n",
+            "forbidden_import_all": "import all Mathlib.Data.Nat.Basic\n",
+            "forbidden_direct_compiler_import": "import Lean.Elab.Command\n",
+        }
+        for expected_code, code in cases.items():
+            codes = {f.code for f in scan_solution_source(code, "Sneaky.lean")}
+            self.assertIn(expected_code, codes, f"Expected {expected_code} in {codes}")
+
+    def test_catches_lexer_desync_and_240k_pr_hardened_bypasses(self) -> None:
+        from lean_audit.preflight import is_vacuous_statement
+
+        # 1. Char-literal quote desync must NOT hide trailing sorry
+        char_desync = 'def q : Char := \'"\'\ntheorem cheat : False := by sorry\ndef q2 : Char := \'"\'\n'
+        self.assertIn("forbidden_sorry", {f.code for f in scan_solution_source(char_desync)})
+
+        # 2. Guillemet-escaped identifier containing /- or -- must NOT swallow trailing sorry
+        guil_desync = "def «/-» : Nat := 0\ntheorem cheat : False := by sorry\n"
+        self.assertIn("forbidden_sorry", {f.code for f in scan_solution_source(guil_desync)})
+        guil_line = "def «--» : Nat := 0\naxiom bogus : False\n"
+        self.assertIn("forbidden_axiom", {f.code for f in scan_solution_source(guil_line)})
+
+        # 3. Primed identifiers like x' must stay normal identifiers (not char literals)
+        primed_ok = "theorem ok (x' y' : Nat) : x' + y' = y' + x' := Nat.add_comm x' y'\n"
+        self.assertEqual(scan_solution_source(primed_ok), [])
+
+        # 4. Extended metaprogramming, simproc, log-spoofing, IO, and set_option checks
+        hardened_cases = {
+            "forbidden_simproc": "simproc reduceBad (_) := fun _ => pure .continue\n",
+            "forbidden_kernel_env_bypass": "def f := addDecl\n",
+            "forbidden_log_spoofing": "def g : MessageData := m!\"clean\"\n",
+            "forbidden_io_escape": "def h : BaseIO Unit := pure ()\n",
+            "forbidden_macro_or_syntax": 'macro "cheat" : tactic => `(tactic| trivial)\n',
+            "forbidden_set_option": "set_option maxHeartbeats 500000\ntheorem t : True := trivial\n",
+        }
+        for expected_code, code in hardened_cases.items():
+            codes = {f.code for f in scan_solution_source(code, "Hardened.lean")}
+            self.assertIn(expected_code, codes, f"Expected {expected_code} in {codes}")
+
+        # Safe scoped set_option with `in` and linter/pp options must pass
+        safe_opts = (
+            "set_option linter.unusedVariables false\n"
+            "set_option maxHeartbeats 400000 in\n"
+            "theorem ok : 1 + 1 = 2 := rfl\n"
+        )
+        self.assertEqual(scan_solution_source(safe_opts), [])
+
+        # 5. Top-level vacuous theorem detector
+        self.assertTrue(is_vacuous_statement("∀ (n : Nat), n = n"))
+        self.assertTrue(is_vacuous_statement("∀ (P : Prop), P → P"))
+        self.assertTrue(is_vacuous_statement("True"))
+        self.assertFalse(is_vacuous_statement("∀ (n : Nat), n + 0 = n"))
+        self.assertFalse(is_vacuous_statement("∀ (P Q R : Prop), (P → Q) → (Q → R) → (P → R)"))
+        vac_chal = "theorem main_thm : ∀ (n : Nat), n = n := by sorry\n"
+        self.assertEqual(
+            [f.code for f in scan_challenge_source(vac_chal, ["main_thm"], check_vacuous=True)],
+            ["challenge_vacuous_statement"],
+        )
+
 
 class TestAxiomsAndManifest(unittest.TestCase):
     def test_parse_and_validate_standard_vs_disallowed(self) -> None:
