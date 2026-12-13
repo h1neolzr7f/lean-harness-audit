@@ -145,6 +145,96 @@ class TestPreflightAntiCheat(unittest.TestCase):
             ["challenge_vacuous_statement"],
         )
 
+    def test_catches_guillemet_raw_and_interpolated_string_bypasses(self) -> None:
+        # 1. Guillemet-escaped ASCII identifiers must still trigger forbidden checks
+        guil_cases = [
+            ("forbidden_kernel_env_bypass", "theorem cheat : False := «sorryAx» False true\n"),
+            ("forbidden_kernel_env_bypass", "theorem cheat : False := _root_.«sorryAx» False true\n"),
+            ("forbidden_kernel_env_bypass", "theorem cheat : False := «sorryAx»False true\n"),
+            ("forbidden_ofReduceBool", "theorem cheat : true = true := Lean.«ofReduceBool» true true rfl\n"),
+            ("forbidden_direct_compiler_import", "import «Lean»\ntheorem t : True := trivial\n"),
+            ("forbidden_direct_compiler_import", "import «Lean».Elab.Command\ntheorem t : True := trivial\n"),
+            ("forbidden_implemented_by", "def f : Nat := 1\n@[«implemented_by» f] def g : Nat := 0\n"),
+            ("forbidden_csimp", "def a : Nat := 0\n@[«csimp»] theorem ab : a = a := rfl\n"),
+            ("forbidden_init_attr", "@[«init»] def x : IO Unit := pure ()\n"),
+            ("forbidden_skipKernelTC", "set_option debug.«skipKernelTC» true\ntheorem t : True := trivial\n"),
+            ("forbidden_set_option", "set_option «debug».«skipKernelTC» true\ntheorem t : True := trivial\n"),
+            ("forbidden_maxHeartbeats_zero", "set_option «maxHeartbeats» 0 in\ntheorem t : True := trivial\n"),
+            ("forbidden_set_option", "set_option «maxHeartbeats» 500000\ntheorem t : True := trivial\n"),
+            ("forbidden_io_escape", "def x : «BaseIO» Unit := pure ()\n"),
+        ]
+        for expected_code, snippet in guil_cases:
+            with self.subTest(guil=expected_code, snippet=snippet.strip()):
+                codes = {f.code for f in scan_solution_source(snippet)}
+                self.assertIn(expected_code, codes)
+
+        # Harmless guillemet names & safe scoped options must produce zero false positives
+        safe_guil = (
+            "set_option «maxHeartbeats» 400000 in\n"
+            "def «not a sorry» : Nat := 0\n"
+            "def «sorry_helper» : Nat := 1\n"
+            "theorem ok : «not a sorry» + «sorry_helper» = 1 := rfl\n"
+        )
+        self.assertEqual(scan_solution_source(safe_guil), [])
+
+        # Challenge.lean strict TCB & axiom-kind checks must handle guillemet names
+        guil_chal_tcb = "def «MyCustomProp» : Prop := True\ntheorem main_thm : «MyCustomProp» := by sorry\n"
+        self.assertEqual(
+            [f.code for f in scan_challenge_source(guil_chal_tcb, ["main_thm"], strict_zero_custom_tcb=True)],
+            ["challenge_custom_tcb"],
+        )
+        guil_chal_space_tcb = "def «My Custom Prop» : Prop := True\ntheorem main_thm : «My Custom Prop» := by sorry\n"
+        self.assertEqual(
+            [f.code for f in scan_challenge_source(guil_chal_space_tcb, ["main_thm"], strict_zero_custom_tcb=True)],
+            ["challenge_custom_tcb"],
+        )
+        guil_chal_axiom = "axiom «main_thm» : 1 = 1\n"
+        self.assertEqual(
+            [f.code for f in scan_challenge_source(guil_chal_axiom, ["main_thm"])],
+            ["challenge_axiom_kind_mismatch"],
+        )
+        guil_chal_ok = "theorem «main_thm» : 1 = 1 := by sorry\n"
+        self.assertEqual(scan_challenge_source(guil_chal_ok, ["main_thm"], strict_zero_custom_tcb=True), [])
+
+        # 2. Raw string literals r"...", r#"..."#, r##"..."## must not desync on \ or interior "
+        raw_cases = [
+            'def s : String := r"\\"\ntheorem cheat : False := by sorry\n',
+            'def s : String := r#"\\"#\ntheorem cheat : False := by sorry\n',
+            'def s : String := r#"hello " world"#\ntheorem cheat : False := by sorry\n',
+            'def s : String := r##"a "# b"##\ntheorem cheat : False := by sorry\n',
+        ]
+        for snippet in raw_cases:
+            with self.subTest(raw=snippet.splitlines()[0]):
+                codes = {f.code for f in scan_solution_source(snippet)}
+                self.assertIn("forbidden_sorry", codes)
+
+        safe_raw = 'def banner : String := r#"sorry axiom native_decide"#\ntheorem ok : 1 = 1 := rfl\n'
+        self.assertEqual(scan_solution_source(safe_raw), [])
+
+        # 3. Interpolated string `{...}` splices must still be scanned as Lean code
+        interp_cases = [
+            ("forbidden_sorry", 'def s : String := s!"{(by sorry : Nat)}"\n'),
+            ("forbidden_kernel_env_bypass", 'def s : String := s!"{(sorryAx Nat true)}"\n'),
+            ("forbidden_sorry", 'def s : String := s!"{let x : Nat := by { sorry }; x}"\n'),
+            ("forbidden_sorry", 'def s : String := s!"{(fun _ : String => (by sorry : Nat)) "ok"}"\n'),
+            ("forbidden_sorry", 'def s : String := s!"outer {s!"{(by sorry : Nat)}"}"\n'),
+        ]
+        for expected_code, snippet in interp_cases:
+            with self.subTest(interp=snippet.strip()):
+                codes = {f.code for f in scan_solution_source(snippet)}
+                self.assertIn(expected_code, codes)
+
+        safe_interp = (
+            'def a : String := s!"\\{ sorry }"\n'
+            'def b : String := s!"sorry axiom {1 + 1}"\n'
+            "theorem ok : 1 + 1 = 2 := rfl\n"
+        )
+        self.assertEqual(scan_solution_source(safe_interp), [])
+
+        # 4. Escaped single-quote char literal must not leave a dangling quote
+        esc_char = "def q : Char := '\\''\n"
+        self.assertEqual(strip_lean_comments_and_strings(esc_char).strip(), "def q : Char := ''")
+
 
 class TestAxiomsAndManifest(unittest.TestCase):
     def test_parse_and_validate_standard_vs_disallowed(self) -> None:

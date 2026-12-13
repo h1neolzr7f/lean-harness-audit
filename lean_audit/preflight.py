@@ -68,9 +68,11 @@ LOGICAL_SHADOW_NOTATION_RE = re.compile(
     r'(?:True|False|Eq|Ne|Not|And|Or|Iff|Exists|Prop|Type|Sort|=|≠|¬|∧|∨|↔|∀|∃)\s*"'
 )
 
+SIMPLE_ASCII_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*")
+
 CUSTOM_TCB_RE = re.compile(
     r"(?m)^\s*(?:noncomputable\s+|private\s+|protected\s+|abbrev\s+)?"
-    r"(?:def|structure|inductive|class)\s+([A-Za-z_][A-Za-z0-9_']*)\b"
+    r"(?:def|structure|inductive|class)\s+([A-Za-z_][A-Za-z0-9_']*\b|\u00ab[^\u00bb\n]+\u00bb)"
 )
 
 
@@ -98,13 +100,18 @@ class PreflightReport:
         }
 
 
+def _is_ident_char(ch: str) -> bool:
+    return bool(ch) and (ch.isalnum() or ch in "_'")
+
+
 def strip_lean_comments_and_strings(src: str) -> str:
-    """Remove Lean 4 nested `/- ... -/` block comments, `--` line comments, string & char literals,
-    and guillemet-escaped identifiers `«...»`.
+    """Remove Lean 4 nested `/- ... -/` block comments, `--` line comments, string/raw-string/char
+    literals, while preserving code inside interpolated-string `{...}` splices and unescaping
+    guillemet-quoted ASCII identifiers `«ident»`.
 
     Preserves newlines so line-anchored (`(?m)^`) regex checks stay accurate, and prevents
-    lexer-desync bypasses such as `def «/-»` or `def q : Char := '"'` from swallowing
-    subsequent `sorry` / `axiom` declarations.
+    lexer-desync bypasses such as `def «/-»`, `def q : Char := '"'`, `r#"\\"#`, or
+    `s!"{(by sorry : Nat)}"` from hiding forbidden constructs.
     """
     out: List[str] = []
     n = len(src)
@@ -112,7 +119,8 @@ def strip_lean_comments_and_strings(src: str) -> str:
     block_depth = 0
     in_line_comment = False
     in_string = False
-    in_guillemet = False
+    in_interp_string = False
+    interp_brace_depths: List[int] = []
 
     while i < n:
         ch = src[i]
@@ -138,17 +146,6 @@ def strip_lean_comments_and_strings(src: str) -> str:
                 i += 1
             continue
 
-        if in_guillemet:
-            if ch == "»":
-                in_guillemet = False
-                out.append("»")
-            elif ch == "\n":
-                out.append("\n")
-            else:
-                out.append("_")
-            i += 1
-            continue
-
         if in_string:
             if ch == "\\" and i + 1 < n:
                 if nxt == "\n":
@@ -164,18 +161,79 @@ def strip_lean_comments_and_strings(src: str) -> str:
                 i += 1
             continue
 
+        if in_interp_string:
+            if ch == "\\" and i + 1 < n:
+                if nxt == "\n":
+                    out.append("\n")
+                i += 2
+            elif ch == '"':
+                in_interp_string = False
+                out.append('""')
+                i += 1
+            elif ch == "{":
+                in_interp_string = False
+                interp_brace_depths.append(0)
+                out.append(" ")
+                i += 1
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+
         # Normal Lean code state
         if ch == "«":
-            in_guillemet = True
-            out.append("«")
-            i += 1
-        elif ch == "'" and i + 2 < n:
+            end = src.find("»", i + 1)
+            if end == -1:
+                inner = src[i + 1 :]
+                out.append("«")
+                for c in inner:
+                    out.append("\n" if c == "\n" else "_")
+                i = n
+            else:
+                inner = src[i + 1 : end]
+                if SIMPLE_ASCII_IDENT_RE.fullmatch(inner):
+                    if out and out[-1] and _is_ident_char(out[-1][-1]):
+                        out.append(" ")
+                    out.append(inner)
+                    after = src[end + 1] if end + 1 < n else ""
+                    if _is_ident_char(after):
+                        out.append(" ")
+                else:
+                    out.append("«")
+                    for c in inner:
+                        out.append("\n" if c == "\n" else "_")
+                    out.append("»")
+                i = end + 1
+            continue
+
+        if ch == "r":
+            # Lean 4 raw string literal: r"...", r#"..."#, r##"..."## (no backslash escapes)
+            prev = src[i - 1] if i > 0 else " "
+            if not (prev.isalnum() or prev in "_'»"):
+                k = i + 1
+                while k < n and src[k] == "#":
+                    k += 1
+                if k < n and src[k] == '"':
+                    hashes = k - (i + 1)
+                    close_delim = '"' + ("#" * hashes)
+                    j = k + 1
+                    close_idx = src.find(close_delim, j)
+                    stop = close_idx if close_idx != -1 else n
+                    for c in src[j:stop]:
+                        if c == "\n":
+                            out.append("\n")
+                    out.append('""')
+                    i = (close_idx + len(close_delim)) if close_idx != -1 else n
+                    continue
+
+        if ch == "'" and i + 2 < n:
             # Lean 4 char literal: 'x', '\n', '\'', '\"', '\xNN', '\uNNNN'
             prev = src[i - 1] if i > 0 else " "
             is_ident_prime = prev.isalnum() or prev in "_'»"
             if not is_ident_prime:
                 if nxt == "\\" and i + 3 < n:
-                    j = i + 2
+                    j = i + 3
                     while j < n and src[j] != "'" and src[j] != "\n" and j - i <= 10:
                         j += 1
                     if j < n and src[j] == "'":
@@ -195,7 +253,23 @@ def strip_lean_comments_and_strings(src: str) -> str:
             block_depth = 1
             i += 2
         elif ch == '"':
-            in_string = True
+            if i >= 2 and src[i - 1] == "!" and (src[i - 2].isalnum() or src[i - 2] in "_'»"):
+                in_interp_string = True
+            else:
+                in_string = True
+            i += 1
+        elif interp_brace_depths and ch == "{":
+            interp_brace_depths[-1] += 1
+            out.append(ch)
+            i += 1
+        elif interp_brace_depths and ch == "}":
+            if interp_brace_depths[-1] == 0:
+                interp_brace_depths.pop()
+                in_interp_string = True
+                out.append(" ")
+            else:
+                interp_brace_depths[-1] -= 1
+                out.append(ch)
             i += 1
         else:
             out.append(ch)
